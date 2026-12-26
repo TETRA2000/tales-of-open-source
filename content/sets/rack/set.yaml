@@ -1,0 +1,52 @@
+# Chapter list is a proposed outline; 03, 04 and 07 have their articles.
+id: rack
+title: Rack
+subtitle: in depth
+accent: "#B8A2F2"
+accent_hover: "#CDBDF7"
+repo: rack/rack
+pin:
+  commit: "52941a02842fd956e3c5532147116354a0240149"
+  release: "v3.2.9"
+  synced_at: "2026-12-26"
+blurb: How a Ruby web request becomes a hash, a stack of callables, and a three-part reply.
+description: >-
+  Twelve chapters on the small library between Ruby web servers and Ruby apps: the hash that carries a
+  request, how config.ru becomes a stack of middleware, how params are parsed, and how a response finds its
+  way out. It is also the layer underneath Rails, which builds on some parts and replaces others, such as
+  the params parser.
+paths:
+  - { level: newcomer, name: The short way round, formats: [QT],
+      what: "Every chapter's Quick Tale in order. One analogy and one diagram each; no prior Rack internals needed." }
+  - { level: practitioner, name: Follow the calls, formats: [GT, AN],
+      what: "Guided Traces and Anatomies: step through real call paths and the env, requests and responses they pass around." }
+  - { level: contributor, name: Read the source, formats: [SR, FG],
+      what: "Source Readings plus the repo Field Guide, for anyone planning to read — or send — a pull request." }
+parts:
+  - num: I
+    title: Protocol
+    chapters:
+      - { id: 01-repository-map, title: The repository map, path_hint: lib/rack/, formats: [FG] }
+      - { id: 02-spec-and-lint, title: "The SPEC and Rack::Lint", path_hint: "SPEC.rdoc · lib/rack/lint.rb", formats: [QT, SR] }
+      - { id: 03-env-hash, title: Anatomy of the env hash, path_hint: lib/rack/lint.rb, formats: [AN] }
+  - num: II
+    title: Building
+    chapters:
+      - { id: 04-builder, title: From config.ru to a callable stack, path_hint: lib/rack/builder.rb, formats: [QT, GT] }
+      - { id: 05-urlmap-cascade, title: "Mounting apps: URLMap and Cascade", path_hint: lib/rack/urlmap.rb, formats: [QT, SR] }
+  - num: III
+    title: Request
+    chapters:
+      - { id: 06-request, title: "Rack::Request and its helpers", path_hint: lib/rack/request.rb, formats: [AN] }
+      - { id: 07-query-params, title: From query string to params, path_hint: lib/rack/query_parser.rb, formats: [GT, SR] }
+      - { id: 08-multipart, title: Parsing multipart uploads, path_hint: lib/rack/multipart/parser.rb, formats: [GT, SR] }
+  - num: IV
+    title: Response
+    chapters:
+      - { id: 09-response, title: "Rack::Response and Rack::Headers", path_hint: lib/rack/response.rb, formats: [QT, AN] }
+      - { id: 10-body-proxy, title: "The body's way out: BodyProxy and close", path_hint: lib/rack/body_proxy.rb, formats: [GT, SR] }
+  - num: V
+    title: Middleware
+    chapters:
+      - { id: 11-middleware-tour, title: A tour of the bundled middleware, path_hint: lib/rack/, formats: [QT, SR] }
+      - { id: 12-mock-request, title: Testing with MockRequest, path_hint: lib/rack/mock_request.rb, formats: [QT, GT] }
