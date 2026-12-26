@@ -48,4 +48,10 @@ describe.skipIf(!existsSync(localCloneDir("rack/rack")))("real Rack content", ()
     if (article?.body.format !== "GT") throw new Error("04-builder has no Guided Trace body");
     expect(article.body.data.steps).toHaveLength(9);
   });
+
+  it("07 has a Guided Trace of nine steps", () => {
+    const article = loadRack()?.chapters.find((c) => c.id === "07-query-params")?.articles.find((a) => a.format.code === "GT");
+    if (article?.body.format !== "GT") throw new Error("07-query-params has no Guided Trace body");
+    expect(article.body.data.steps).toHaveLength(9);
+  });
 });

@@ -1,0 +1,238 @@
+# Every `code` excerpt is the file's `lines` range at `pin`, dedented; "# ..." marks trimmed lines.
+# The loader checks this on every build (pnpm verify runs the same check on its own).
+format: GT
+title: "From query string to params"
+level: practitioner
+minutes: 12
+pin: "52941a02842fd956e3c5532147116354a0240149"
+example:
+  label: The query we follow
+  request: "GET /search?tags[]=ruby&tags[]=rack&user[name]=ada"
+  target: "{\"tags\" => [\"ruby\", \"rack\"], \"user\" => {\"name\" => \"ada\"}}"
+steps:
+  - id: step-1
+    title: "params is computed once per request object"
+    symbol: "Rack::Request#params"
+    package: rack
+    file: lib/rack/request.rb
+    lines: 72-74
+    body: >-
+      Rack::Request wraps the env hash and does no parsing until asked. The first call to params
+      does the work through super and keeps the result in an instance variable, so later calls on
+      the same object return the same hash.
+    code: |
+      def params
+        @params ||= super
+      end
+    next: "super → Helpers#params"
+  - id: step-2
+    title: "Two sources, merged"
+    symbol: "Rack::Request::Helpers#params"
+    package: rack
+    file: lib/rack/request.rb
+    lines: 558-560
+    body: >-
+      params is the query string's hash merged with the form body's. When both hold the same key,
+      the form body wins, because it is merged second. Our request has no body, so POST is an empty
+      hash and everything comes from GET.
+    code: |
+      def params
+        self.GET.merge(self.POST)
+      end
+    next: "self.GET"
+  - id: step-3
+    title: "The parsed hash is stored in the env"
+    symbol: "Rack::Request::Helpers#GET"
+    package: rack
+    file: lib/rack/request.rb
+    lines: 493-495
+    body: >-
+      GET names the query string, not the HTTP method: a POST request can have one too. The parsed
+      hash goes back into the env under rack.request.query_hash. A second Rack::Request built on the
+      same env, in another middleware for example, finds it there and does not parse again.
+    code: |
+      def GET
+        get_header(RACK_REQUEST_QUERY_HASH) || set_header(RACK_REQUEST_QUERY_HASH, parse_query(query_string, '&'))
+      end
+    next: "parse_query(query_string, '&')"
+  - id: step-4
+    title: "A short hop to the query parser"
+    symbol: "Rack::Request::Helpers#parse_query"
+    package: rack
+    file: lib/rack/request.rb
+    lines: 676-678
+    body: >-
+      The request does not know how to parse. It asks query_parser, which is the default shared by
+      all of Rack unless this request was given its own. Mind the names: QueryParser also has a
+      method called parse_query, but that one does not build nested structures, and it is not the
+      one called here.
+    code: |
+      def parse_query(qs, d = '&')
+        query_parser.parse_nested_query(qs, d)
+      end
+    next: "query_parser.parse_nested_query(qs, d)"
+  - id: step-5
+    title: "One loop builds the whole structure"
+    symbol: "Rack::QueryParser#parse_nested_query"
+    package: rack
+    file: lib/rack/query_parser.rb
+    lines: 109-117
+    body: >-
+      An empty params object is created, and every key and value pair is folded into it one at a
+      time. There is no separate pass that builds the nesting. Each key describes where its value
+      belongs, so the structure grows as the pairs arrive.
+    code: |
+      def parse_nested_query(qs, separator = nil)
+        params = make_params
+
+        each_query_pair(qs, separator) do |k, v|
+          _normalize_params(params, k, v, 0)
+        end
+
+        return params.to_h
+      end
+    next: "each_query_pair(qs, separator)"
+  - id: step-6
+    title: "Limits first, then split and unescape"
+    symbol: "Rack::QueryParser#each_query_pair"
+    package: rack
+    file: lib/rack/query_parser.rb
+    lines: 229-265
+    body: >-
+      Before any decoding, the string is refused if it is over 4194304 bytes or holds more than 4096
+      parameters. Both defaults can be changed through environment variables. split stops one past
+      the limit, so a huge query is never fully split. Each piece is then cut at its first = and
+      both halves are unescaped, by the second branch here because no unescaper was passed. Our
+      query yields three pairs.
+    code: |
+      def each_query_pair(qs, separator, unescaper = nil)
+        return if !qs || qs.empty?
+
+        if qs.bytesize > @bytesize_limit
+          raise QueryLimitError, "total query size exceeds limit (#{@bytesize_limit})"
+        end
+
+        pairs = qs.split(separator ? (COMMON_SEP[separator] || /[#{separator}]/n) : DEFAULT_SEP, @params_limit + 1)
+        # ... spaces after a separator are removed ...
+        if pairs.size > @params_limit
+          param_count = pairs.size + pairs.last.count(separator || "&")
+          raise QueryLimitError, "total number of query parameters (#{param_count}) exceeds limit (#{@params_limit})"
+        end
+
+        if unescaper
+          pairs.each do |p|
+            next if p.empty?
+            k, v = p.split('=', 2).map!(&unescaper)
+            yield k, v
+          end
+        else
+          pairs.each do |p|
+            next if p.empty?
+            k, v = p.split('=', 2).map! { |s| unescape(s) }
+            yield k, v
+          end
+        end
+      rescue ArgumentError => e
+        raise InvalidParameterError, e.message, e.backtrace
+      end
+    next: "_normalize_params(params, \"tags[]\", \"ruby\", 0)"
+  - id: step-7
+    title: "tags[] appends to an array"
+    symbol: "Rack::QueryParser#_normalize_params"
+    package: rack
+    file: lib/rack/query_parser.rb
+    lines: 128-194
+    body: >-
+      The name is cut at its first bracket: k is "tags" and after is "[]". That suffix means append,
+      so the array is created if needed and "ruby" is pushed. The second pair takes the same branch
+      and pushes "rack". If tags already held a hash or a string, ParameterTypeError would be raised
+      instead.
+    code: |
+      private def _normalize_params(params, name, v, depth)
+        raise ParamsTooDeepError if depth >= param_depth_limit
+        # ... a missing name counts as an empty one ...
+        elsif depth == 0
+          # Start of parsing, don't treat [] or [ at start of string specially
+          if start = name.index('[', 1)
+            # Start of parameter nesting, use part before brackets as key
+            k = name[0, start]
+            after = name[start, name.length]
+        # ... names without brackets, and deeper levels ...
+        end
+        # ... a bare value, or a stray bracket ...
+        elsif after == "[]"
+          params[k] ||= []
+          raise ParameterTypeError, "expected Array (got #{params[k].class.name}) for param `#{k}'" unless params[k].is_a?(Array)
+          params[k] << v
+        # ... hashes inside arrays, and plain hashes ...
+        end
+
+        params
+      end
+    next: "_normalize_params(params, \"user[name]\", \"ada\", 0)"
+  - id: step-8
+    title: "user[name] goes one level down"
+    symbol: "Rack::QueryParser#_normalize_params"
+    package: rack
+    file: lib/rack/query_parser.rb
+    lines: 128-194
+    body: >-
+      Here k is "user" and after is "[name]", so the last branch creates an inner params object and
+      calls the same method on it. In that second call the brackets are stripped, nothing is left
+      after "name", and the value is stored. Each level adds one to depth, and the first line stops
+      a query that nests past the limit, 32 by default.
+    code: |
+      private def _normalize_params(params, name, v, depth)
+        raise ParamsTooDeepError if depth >= param_depth_limit
+        # ... a missing name counts as an empty one ...
+        elsif depth == 0
+          # Start of parsing, don't treat [] or [ at start of string specially
+          if start = name.index('[', 1)
+            # Start of parameter nesting, use part before brackets as key
+            k = name[0, start]
+            after = name[start, name.length]
+        # ... names without brackets, and array levels ...
+        elsif name.start_with?('[') && (start = name.index(']', 1))
+          # Hash nesting, use the part inside brackets as the key
+          k = name[1, start-1]
+          after = name[start+1, name.length]
+        # ... malformed names ...
+        if after == ''
+          # ... an array element is returned instead ...
+            params[k] = v
+          end
+        # ... the array branches ...
+        else
+          params[k] ||= make_params
+          raise ParameterTypeError, "expected Hash (got #{params[k].class.name}) for param `#{k}'" unless params_hash_type?(params[k])
+          params[k] = _normalize_params(params[k], after, v, depth + 1)
+        end
+
+        params
+      end
+    next: "params.to_h"
+  - id: step-9
+    title: "The outer object becomes a plain Hash"
+    symbol: "Rack::QueryParser::Params"
+    package: rack
+    file: lib/rack/query_parser.rb
+    lines: 271-273
+    body: >-
+      Params is a Hash subclass, so the parser can tell the objects it made from values it was
+      given. The final to_h turns the outer one into an ordinary Hash; the inner "user" object stays
+      a Params. Rails does not use this parser for query_parameters. It has its own
+      ActionDispatch::ParamBuilder, whose source says it is based on this one.
+    code: |
+      class Params < Hash
+        alias_method :to_params_hash, :to_h
+      end
+    next: "params[\"user\"][\"name\"] → \"ada\""
+tracked_symbols:
+  - { symbol: "Rack::Request#params", file: lib/rack/request.rb, used_in: step-1 }
+  - { symbol: "Rack::Request::Helpers#params", file: lib/rack/request.rb, used_in: step-2 }
+  - { symbol: "Rack::Request::Helpers#GET", file: lib/rack/request.rb, used_in: step-3 }
+  - { symbol: "Rack::Request::Helpers#parse_query", file: lib/rack/request.rb, used_in: step-4 }
+  - { symbol: "Rack::QueryParser#parse_nested_query", file: lib/rack/query_parser.rb, used_in: step-5 }
+  - { symbol: "Rack::QueryParser#each_query_pair", file: lib/rack/query_parser.rb, used_in: step-6 }
+  - { symbol: "Rack::QueryParser#_normalize_params", file: lib/rack/query_parser.rb, used_in: step-7 }
+  - { symbol: "Rack::QueryParser::Params", file: lib/rack/query_parser.rb, used_in: step-9 }
