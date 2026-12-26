@@ -1,6 +1,6 @@
 # Rack set: outline and first three articles — design
 
-Date: 2026-12-26 · Status: plan approved in conversation, awaiting spec review
+Date: 2026-12-26 · Status: approved
 
 ## Context and goal
 
@@ -14,7 +14,7 @@ Rack becomes the third set, after Rails and React. It is a full set about Rack's
 
 **Goal:** a reader opens `/rack/`, sees what the set will cover, and can follow one request from `config.ru` to parsed params. Every excerpt, and every field and constant listed from one, is checked at build time against `rack/rack@52941a0` (v3.2.9).
 
-**Success:** `pnpm repos:sync`, `verify`, `check`, `test`, `test:e2e` and `build` all pass. The three chapters show as Up to date on the Rack set home and the other nine as Planned. The Rails and React pages render exactly as before.
+**Success:** `pnpm repos:sync`, `verify`, `check`, `test`, `test:e2e` and `build` all pass. The three chapters show as Up to date on the Rack set home and the other nine as Planned. The Rails and React pages render as before, except for the set number on their set homes: sets are ordered by folder name, so Rack becomes Set 01, Rails Set 02 and React Set 03.
 
 **Out of scope:** the other nine chapters. Formats that are not built yet (QT, SR, FG, RN). Puma, the `rackup` gem and Rails' own middleware, which appear only as named counterparts. A `related:` field linking one set to another.
 
@@ -97,7 +97,7 @@ These are all 12 keys the method assigns by name.
 
 1. `request-keys`, reference grid. The request-key constants, `lib/rack/constants.rb:5-16`. Each row's example is that key's value for one sample request.
    - The text points out a trap: `Rack::CONTENT_LENGTH` is `'content-length'`, the *response* header. That is why `env_for` writes the string `"CONTENT_LENGTH"` instead of the constant.
-2. `lint-checks`, reference grid. What `Rack::Lint#check_environment` checks, inside `lib/rack/lint.rb:176-458`, with the lines between checks elided.
+2. `lint-checks`, reference grid. What `Rack::Lint::Wrapper#check_environment` checks, inside `lib/rack/lint.rb:176-458`, with the lines between checks elided.
    - Required: `REQUEST_METHOD`, `SERVER_NAME`, `SERVER_PROTOCOL`, `rack.url_scheme`, `rack.errors`. The text adds `QUERY_STRING`, which may be empty but must be present.
    - Checked only when present: `SCRIPT_NAME`, `SERVER_PORT`, `CONTENT_LENGTH`, `HTTP_HOST`. `PATH_INFO` is always examined: either it or `SCRIPT_NAME` must be non-empty.
 
