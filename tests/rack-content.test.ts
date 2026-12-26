@@ -42,4 +42,10 @@ describe.skipIf(!existsSync(localCloneDir("rack/rack")))("real Rack content", ()
     expect(sections.map((s) => s.kind)).toEqual(["reference-grid", "reference-grid"]);
     expect(struct.source.url.endsWith("lib/rack/mock_request.rb#L98-L159")).toBe(true);
   });
+
+  it("04 has a Guided Trace of nine steps", () => {
+    const article = loadRack()?.chapters.find((c) => c.id === "04-builder")?.articles.find((a) => a.format.code === "GT");
+    if (article?.body.format !== "GT") throw new Error("04-builder has no Guided Trace body");
+    expect(article.body.data.steps).toHaveLength(9);
+  });
 });
