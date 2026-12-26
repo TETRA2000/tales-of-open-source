@@ -37,8 +37,15 @@ Every article shares: breadcrumb, format switcher (other formats of the same cha
     An unknown `kind` fails to parse.
 - **Checks at build time** (`parseAnatomy`, collected into one "excerpt check failed at `<pin>`" error, like Guided Trace):
   1. Every `source` — the struct's and each section's — is verified against its file at the pin (`verifyExcerpt`) and gets a GitHub blob URL.
-  2. Struct fields, both ways: every field listed in a group must appear in the struct excerpt as `this.<field> =`; every such assignment in the excerpt (ignoring elided lines and whole-line `//` comments) must belong to exactly one group; a field listed in two groups is an error. Elided code (e.g. `__DEV__` blocks) is out of scope by design.
-  3. Reference rows: each `reference-grid` row must match a line of its excerpt against `\b<name>\s*=\s*<value>\b`, with `name` and `value` regex-escaped (so a value is never matched by prefix).
+  2. Struct fields, both ways: every field listed in a group must be assigned in the struct excerpt; every assignment in the excerpt must belong to exactly one group; a field listed in two groups is an error. Elided code (e.g. `__DEV__` blocks) is out of scope by design. What counts as an assignment depends on the struct source's extension:
+
+     | Extension | Counts as a field | Skips |
+     |---|---|---|
+     | `.js` | `this.<field> =` | elided lines, whole-line `//` comments |
+     | `.rb` | `env[KEY] =`, `env["KEY"] =`, `@ivar =`, each also with `\|\|=` | elided lines, whole-line `#` comments |
+
+     Any other extension fails the build. An env field is named by its key without quotes (`CONTENT_LENGTH`); an instance variable keeps its `@` (`"@use"`, quoted in YAML). A key held in a variable, as in `env[field] = value`, is not a field.
+  3. Reference rows: each `reference-grid` row must match a line of its excerpt against `\b<name>\s*=\s*<value>`, with `name` and `value` regex-escaped. When the value ends in a word character it must also end at a word boundary, so `1` never matches `10`; a value that ends in a quote or bracket needs none. If any value in a grid is longer than four characters, the whole grid uses the small wrapping value style.
   4. Ids: a section `id` must match `^[a-z][a-z0-9-]*$` (it becomes a DOM id), be unique, and be neither `struct` nor `struct-name` (both are already used as DOM ids elsewhere on the page); group keys are unique and match `^[A-Z]{2}$`.
   5. Tracked symbols: `used_in` must be `struct` or a section id that has a source, and `file` must equal that block's source file.
   6. `pointer-tree`: the tree has at least one node, and node names are non-empty; duplicate names are fine since nodes are identified by their path in the tree.

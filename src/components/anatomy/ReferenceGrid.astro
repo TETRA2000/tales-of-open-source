@@ -11,6 +11,8 @@ interface Props {
 const { section } = Astro.props;
 const titleId = `${section.id}-title`;
 const fileName = section.source.file.split("/").pop();
+// The big display style suits one-digit tags; names and calls need to wrap.
+const longValues = section.rows.some((row) => row.value.length > 4);
 ---
 
 <section id={section.id} class="an-section grid-12" aria-labelledby={titleId}>
@@ -21,7 +23,7 @@ const fileName = section.source.file.split("/").pop();
 
   <div class="an-figure">
     <div class="file mono">{fileName}</div>
-    <ul class="cards">
+    <ul class:list={["cards", { "cards-long": longValues }]}>
       {
         section.rows.map((row) => (
           <li class="card">
@@ -65,6 +67,12 @@ const fileName = section.source.file.split("/").pop();
     font-size: 36px;
     line-height: 1;
     color: var(--accent);
+  }
+  .cards-long .value {
+    font-family: var(--font-mono);
+    font-size: 15px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
   }
   .name {
     font-size: 13px;
