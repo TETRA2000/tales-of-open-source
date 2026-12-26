@@ -32,4 +32,14 @@ describe.skipIf(!existsSync(localCloneDir("rack/rack")))("real Rack content", ()
       "12-mock-request",
     ]);
   });
+
+  it("03 · Anatomy of the env hash loads against the pin", () => {
+    const article = loadRack()?.chapters.find((c) => c.id === "03-env-hash")?.articles.find((a) => a.format.code === "AN");
+    if (article?.body.format !== "AN") throw new Error("03-env-hash has no Anatomy body");
+    const { struct, sections } = article.body.data;
+    expect(struct.groups.map((g) => g.key)).toEqual(["RQ", "SV", "RK", "BD"]);
+    expect(struct.groups.flatMap((g) => g.fields)).toHaveLength(12);
+    expect(sections.map((s) => s.kind)).toEqual(["reference-grid", "reference-grid"]);
+    expect(struct.source.url.endsWith("lib/rack/mock_request.rb#L98-L159")).toBe(true);
+  });
 });

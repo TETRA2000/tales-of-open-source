@@ -1,0 +1,185 @@
+# Every `code` excerpt is the file's `lines` range at `pin`, dedented; "# ..." marks trimmed lines.
+# The loader checks this on every build (pnpm verify runs the same check on its own).
+format: AN
+title: Anatomy of the env hash
+level: practitioner
+minutes: 10
+pin: "52941a02842fd956e3c5532147116354a0240149"
+deck: >-
+  Every Rack app receives one argument: a plain Ruby hash called env that describes the whole
+  request. Here are the keys Rack's own test helper, MockRequest.env_for, puts in it. A web server
+  fills in the same kind of hash from the request it receives.
+struct:
+  name: env
+  source:
+    file: lib/rack/mock_request.rb
+    lines: 98-159
+    code: |
+      def self.env_for(uri = "", opts = {})
+        uri = parse_uri_rfc2396(uri)
+        uri.path = "/#{uri.path}" unless uri.path[0] == ?/
+
+        env = {}
+
+        env[REQUEST_METHOD]  = (opts[:method] ? opts[:method].to_s.upcase : GET).b
+        env[SERVER_NAME]     = (uri.host || "example.org").b
+        env[SERVER_PORT]     = (uri.port ? uri.port.to_s : "80").b
+        env[SERVER_PROTOCOL] = opts[:http_version] || 'HTTP/1.1'
+        env[QUERY_STRING]    = (uri.query.to_s).b
+        env[PATH_INFO]       = (uri.path).b
+        env[RACK_URL_SCHEME] = (uri.scheme || "http").b
+        env[HTTPS]           = (env[RACK_URL_SCHEME] == "https" ? "on" : "off").b
+
+        env[SCRIPT_NAME] = opts[:script_name] || ""
+
+        if opts[:fatal]
+          env[RACK_ERRORS] = FatalWarner.new
+        else
+          env[RACK_ERRORS] = StringIO.new
+        end
+        # ... :params become the query string of a GET, or the body of other requests ...
+        rack_input = opts[:input]
+        if String === rack_input
+          rack_input = StringIO.new(rack_input)
+        end
+
+        if rack_input
+          rack_input.set_encoding(Encoding::BINARY) if rack_input.respond_to?(:set_encoding)
+          env[RACK_INPUT] = rack_input
+
+          env["CONTENT_LENGTH"] ||= env[RACK_INPUT].size.to_s if env[RACK_INPUT].respond_to?(:size)
+        end
+
+        opts.each { |field, value|
+          env[field] = value if String === field
+        }
+
+        env
+      end
+  groups:
+    - key: RQ
+      name: "Request line"
+      fields: [REQUEST_METHOD, SCRIPT_NAME, PATH_INFO, QUERY_STRING]
+      what: >-
+        What is being asked for. The path comes in two parts: SCRIPT_NAME is the part that led to
+        this app, empty when the app sits at the root, and PATH_INFO is the rest. QUERY_STRING is
+        everything after the question mark, still unparsed.
+    - key: SV
+      name: "Server"
+      fields: [SERVER_NAME, SERVER_PORT, SERVER_PROTOCOL, HTTPS]
+      what: >-
+        Where the request arrived, and over which HTTP version. All four are strings, the port
+        included. HTTPS is worked out from the URL scheme and holds "on" or "off".
+    - key: RK
+      name: "Rack's own keys"
+      fields: [RACK_URL_SCHEME, RACK_ERRORS]
+      what: >-
+        Keys with a dot in them do not come from CGI, and may hold any object. rack.url_scheme comes
+        from the URL and is "http" by default. rack.errors is the stream for error messages: a
+        StringIO in this helper.
+    - key: BD
+      name: "Body"
+      fields: [RACK_INPUT, CONTENT_LENGTH]
+      what: >-
+        Set only when the request has a body. rack.input is the stream the app reads the body from.
+        CONTENT_LENGTH is the body's size in bytes, as a string.
+sections:
+  - id: request-keys
+    kind: reference-grid
+    title: The names behind the constants
+    body: >-
+      Rack writes these keys as constants, and each one holds its own name. The small text on each
+      card is the value for GET http://example.org/search?q=rack. One name is a trap:
+      Rack::CONTENT_LENGTH is "content-length", the response header. That is why env_for writes the
+      string "CONTENT_LENGTH" for the request key instead of using a constant. The last lines of
+      env_for copy in any option whose name is a string, so a test can set a key like HTTP_COOKIE
+      itself.
+    source:
+      file: lib/rack/constants.rb
+      lines: 5-16
+      code: |
+        HTTP_HOST         = 'HTTP_HOST'
+        HTTP_PORT         = 'HTTP_PORT'
+        HTTPS             = 'HTTPS'
+        PATH_INFO         = 'PATH_INFO'
+        REQUEST_METHOD    = 'REQUEST_METHOD'
+        REQUEST_PATH      = 'REQUEST_PATH'
+        SCRIPT_NAME       = 'SCRIPT_NAME'
+        QUERY_STRING      = 'QUERY_STRING'
+        SERVER_PROTOCOL   = 'SERVER_PROTOCOL'
+        SERVER_NAME       = 'SERVER_NAME'
+        SERVER_PORT       = 'SERVER_PORT'
+        HTTP_COOKIE       = 'HTTP_COOKIE'
+    rows:
+      - { name: HTTP_HOST, value: "'HTTP_HOST'", example: "not set by env_for; the Host header" }
+      - { name: HTTP_PORT, value: "'HTTP_PORT'", example: "not set by env_for" }
+      - { name: HTTPS, value: "'HTTPS'", example: "\"off\"" }
+      - { name: PATH_INFO, value: "'PATH_INFO'", example: "\"/search\"" }
+      - { name: REQUEST_METHOD, value: "'REQUEST_METHOD'", example: "\"GET\"" }
+      - { name: REQUEST_PATH, value: "'REQUEST_PATH'", example: "not set by env_for" }
+      - { name: SCRIPT_NAME, value: "'SCRIPT_NAME'", example: "\"\", the app is at the root" }
+      - { name: QUERY_STRING, value: "'QUERY_STRING'", example: "\"q=rack\"" }
+      - { name: SERVER_PROTOCOL, value: "'SERVER_PROTOCOL'", example: "\"HTTP/1.1\"" }
+      - { name: SERVER_NAME, value: "'SERVER_NAME'", example: "\"example.org\"" }
+      - { name: SERVER_PORT, value: "'SERVER_PORT'", example: "\"80\"" }
+      - { name: HTTP_COOKIE, value: "'HTTP_COOKIE'", example: "not set by env_for; the Cookie header" }
+  - id: lint-checks
+    kind: reference-grid
+    title: What Rack::Lint insists on
+    body: >-
+      Rack::Lint is a middleware that raises an error when a server or an app breaks the Rack
+      specification. These lines are where it picks up each key before checking it. assert_required
+      raises if the key is missing; a plain env lookup lets it be absent. QUERY_STRING is required
+      as well, though it may be empty. Rails reads this same hash: ActionDispatch::Request is not a
+      subclass of Rack::Request, but it includes Rack::Request::Helpers and Rack::Request::Env.
+    source:
+      file: lib/rack/lint.rb
+      lines: 176-458
+      code: |
+        request_method = assert_required(REQUEST_METHOD)
+        # ...
+        if script_name = env[SCRIPT_NAME]
+        # ...
+        path_info = env[PATH_INFO]
+        # ...
+        assert_required(QUERY_STRING)
+        # ...
+        server_name = assert_required(SERVER_NAME)
+        # ...
+        server_protocol = assert_required(SERVER_PROTOCOL)
+        # ...
+        if server_port = env[SERVER_PORT]
+        # ...
+        if content_length = env["CONTENT_LENGTH"]
+        # ...
+        if http_host = env[HTTP_HOST]
+        # ...
+        rack_url_scheme = assert_required(RACK_URL_SCHEME)
+        # ...
+        rack_errors = assert_required(RACK_ERRORS)
+    rows:
+      - { name: request_method, value: "assert_required(REQUEST_METHOD)", example: "required" }
+      - { name: script_name, value: "env[SCRIPT_NAME]", example: "checked if present" }
+      - { name: path_info, value: "env[PATH_INFO]", example: "this or SCRIPT_NAME must not be empty" }
+      - { name: server_name, value: "assert_required(SERVER_NAME)", example: "required" }
+      - { name: server_protocol, value: "assert_required(SERVER_PROTOCOL)", example: "required" }
+      - { name: server_port, value: "env[SERVER_PORT]", example: "checked if present" }
+      - { name: content_length, value: "env[\"CONTENT_LENGTH\"]", example: "checked if present" }
+      - { name: http_host, value: "env[HTTP_HOST]", example: "checked if present" }
+      - { name: rack_url_scheme, value: "assert_required(RACK_URL_SCHEME)", example: "required" }
+      - { name: rack_errors, value: "assert_required(RACK_ERRORS)", example: "required" }
+tracked_symbols:
+  - { symbol: Rack::MockRequest.env_for, file: lib/rack/mock_request.rb, used_in: struct }
+  - { symbol: HTTP_HOST, file: lib/rack/constants.rb, used_in: request-keys }
+  - { symbol: HTTP_PORT, file: lib/rack/constants.rb, used_in: request-keys }
+  - { symbol: HTTPS, file: lib/rack/constants.rb, used_in: request-keys }
+  - { symbol: PATH_INFO, file: lib/rack/constants.rb, used_in: request-keys }
+  - { symbol: REQUEST_METHOD, file: lib/rack/constants.rb, used_in: request-keys }
+  - { symbol: REQUEST_PATH, file: lib/rack/constants.rb, used_in: request-keys }
+  - { symbol: SCRIPT_NAME, file: lib/rack/constants.rb, used_in: request-keys }
+  - { symbol: QUERY_STRING, file: lib/rack/constants.rb, used_in: request-keys }
+  - { symbol: SERVER_PROTOCOL, file: lib/rack/constants.rb, used_in: request-keys }
+  - { symbol: SERVER_NAME, file: lib/rack/constants.rb, used_in: request-keys }
+  - { symbol: SERVER_PORT, file: lib/rack/constants.rb, used_in: request-keys }
+  - { symbol: HTTP_COOKIE, file: lib/rack/constants.rb, used_in: request-keys }
+  - { symbol: "Rack::Lint::Wrapper#check_environment", file: lib/rack/lint.rb, used_in: lint-checks }
