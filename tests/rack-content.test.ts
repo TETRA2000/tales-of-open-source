@@ -54,4 +54,9 @@ describe.skipIf(!existsSync(localCloneDir("rack/rack")))("real Rack content", ()
     if (article?.body.format !== "GT") throw new Error("07-query-params has no Guided Trace body");
     expect(article.body.data.steps).toHaveLength(9);
   });
+
+  it("only three chapters have articles", () => {
+    const written = loadRack()?.chapters.filter((c) => c.articles.length > 0).map((c) => c.id);
+    expect(written).toEqual(["03-env-hash", "04-builder", "07-query-params"]);
+  });
 });
