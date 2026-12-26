@@ -258,6 +258,91 @@ describe("parseAnatomy", () => {
   });
 });
 
+const STORE_RB = [
+  "def self.env_for(uri, opts)",
+  "  env[HTTPS] = \"off\"",
+  "  # env[OLD_KEY] = 1",
+  "  env[\"CONTENT_LENGTH\"] ||= \"5\"",
+  "  return if env[HTTPS] == \"on\"",
+  "  env[HTTPS] = \"on\"",
+  "  env[field] = value",
+  "  @parser ||= Parser.new",
+  "end",
+  "HTTPS = 'HTTPS'",
+  "server_name = assert_required(SERVER_NAME)",
+  "# OLD = 'OLD'",
+].join("\n");
+
+const rubyCtx: ArticleContext = {
+  repo: "example/demo",
+  pin: PIN,
+  reader: fakeRepo({ "lib/store.rb": STORE_RB, "lib/store.py": STORE_RB })("example/demo"),
+};
+
+function rubyAnatomy(file = "lib/store.rb") {
+  const lines = STORE_RB.split("\n");
+  return {
+    deck: "A Ruby hash, told by key.",
+    struct: {
+      name: "env",
+      source: { file, lines: "1-9", code: lines.slice(0, 9).join("\n") },
+      groups: [
+        { key: "SV", name: "Server", fields: ["HTTPS"], what: "The server." },
+        { key: "BD", name: "Body", fields: ["CONTENT_LENGTH", "@parser"], what: "The body." },
+      ],
+    },
+    sections: [
+      {
+        id: "keys",
+        kind: "reference-grid",
+        title: "Keys",
+        source: { file, lines: "10-12", code: lines.slice(9).join("\n") },
+        rows: [
+          { name: "HTTPS", value: "'HTTPS'", example: "off" },
+          { name: "server_name", value: "assert_required(SERVER_NAME)", example: "required" },
+        ],
+      },
+    ],
+  };
+}
+
+describe("parseAnatomy on Ruby source", () => {
+  it("parses env keys, string keys and instance variables", () => {
+    const body = parseAnatomy(rubyAnatomy(), rubyCtx);
+    expect(body.struct.groups.map((g) => g.key)).toEqual(["SV", "BD"]);
+  });
+
+  it("collects Ruby fields once, skipping comparisons, comments, elisions and variable keys", () => {
+    expect(assignedFields(STORE_RB, "rb")).toEqual(["HTTPS", "CONTENT_LENGTH", "@parser"]);
+    expect(assignedFields("# ... env[GONE] = 1\nenv[KEY] =~ /x/\nenv['ONE'] = 1", "rb")).toEqual(["ONE"]);
+  });
+
+  it("keeps private-field lines in JavaScript", () => {
+    expect(assignedFields("#x; this.key = 1;")).toEqual(["key"]);
+  });
+
+  it("names an ungrouped Ruby field the way the source writes it", () => {
+    const bad = rubyAnatomy();
+    bad.struct.groups = [{ key: "BD", name: "Body", fields: ["CONTENT_LENGTH"], what: "The body." }];
+    expect(() => parseAnatomy(bad, rubyCtx)).toThrow(/"env\[HTTPS\]" is assigned in the excerpt but is in no group/);
+    expect(() => parseAnatomy(bad, rubyCtx)).toThrow(/"@parser" is assigned in the excerpt but is in no group/);
+  });
+
+  it("rejects a struct in a language without a field rule", () => {
+    expect(() => parseAnatomy(rubyAnatomy("lib/store.py"), rubyCtx)).toThrow(/struct: no field rule for lib\/store\.py/);
+  });
+
+  it("rejects a wrong quoted value and a row that is only in a # comment", () => {
+    const bad = rubyAnatomy();
+    bad.sections[0].rows = [
+      { name: "HTTPS", value: "'HTTP'", example: "x" },
+      { name: "OLD", value: "'OLD'", example: "x" },
+    ];
+    expect(() => parseAnatomy(bad, rubyCtx)).toThrow(/row HTTPS = 'HTTP' is not in the excerpt/);
+    expect(() => parseAnatomy(bad, rubyCtx)).toThrow(/row OLD = 'OLD' is not in the excerpt/);
+  });
+});
+
 describe("loadLibrary with an Anatomy article", () => {
   it("picks up anatomy.yaml", () => {
     const dir = tempDir("anatomy-content");

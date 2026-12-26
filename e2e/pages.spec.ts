@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 const TRACE = "/rails/04-request-lifecycle/guided-trace/";
 const PIN = "c3466ea00d7121798e3aa3144ffdf7174b81d8cb";
 const ANATOMY = "/react/04-fiber-node/anatomy/";
+const ENV_HASH = "/rack/03-env-hash/anatomy/";
 
 test.describe("Guided Trace", () => {
   test("starts on step 1 with the pinned GitHub link", async ({ page }) => {
@@ -146,9 +147,57 @@ test("React set home shows its pin and links chapter 07 to its Guided Trace", as
   await expect(page.getByRole("list", { name: "About this article" })).toContainText("facebook/react @ 1d34f91");
 });
 
+test("library home links to the Rack set", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: /rack\/rack/ }).click();
+  await expect(page).toHaveURL(/\/rack\/$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Rack, in depth");
+  await expect(page.locator("h1 .accent")).toHaveCSS("color", "rgb(184, 162, 242)");
+});
+
+test("Rack set home shows its pin and what is planned", async ({ page }) => {
+  await page.goto("/rack/");
+  const truth = page.getByRole("complementary", { name: "Source of truth" });
+  await expect(truth).toContainText("52941a0");
+  await expect(truth).toContainText("v3.2.9");
+  await expect(truth).toContainText("Tracked symbols30");
+  const contents = page.getByRole("region", { name: "Contents" });
+  await expect(contents.getByText("Up to date", { exact: true })).toHaveCount(3);
+  await expect(contents.getByText("Planned", { exact: true })).toHaveCount(9);
+  await page.getByRole("link", { name: /Anatomy of the env hash/ }).click();
+  await expect(page).toHaveURL(new RegExp(`${ENV_HASH}$`));
+});
+
+test("the env hash Anatomy shows its four groups and links to the pin", async ({ page }) => {
+  await page.goto(ENV_HASH);
+  const card = page.locator(".struct-card");
+  for (const key of ["RQ", "SV", "RK", "BD"]) {
+    await expect(card.getByText(key, { exact: true })).toBeVisible();
+  }
+  const details = page.locator("details").filter({ has: page.getByText("Source at pin", { exact: true }) });
+  await details.locator("summary").click();
+  await expect(details.getByRole("link", { name: "View on GitHub at pin" })).toHaveAttribute(
+    "href",
+    "https://github.com/rack/rack/blob/52941a02842fd956e3c5532147116354a0240149/lib/rack/mock_request.rb#L98-L159",
+  );
+});
+
+for (const width of [390, 1280]) {
+  test.describe(`${width}px wide`, () => {
+    test.use({ viewport: { width, height: 844 } });
+    test("long values in a reference grid stay inside their cards", async ({ page }) => {
+      await page.goto(ENV_HASH);
+      const values = page.locator(".cards .value");
+      await expect(values).toHaveCount(22);
+      const tooWide = await values.evaluateAll((all) => all.filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent));
+      expect(tooWide).toEqual([]);
+    });
+  });
+}
+
 test.describe("phone width", () => {
   test.use({ viewport: { width: 390, height: 844 } });
-  for (const path of ["/", "/rails/", "/react/", `${TRACE}#step-8`, ANATOMY]) {
+  for (const path of ["/", "/rails/", "/react/", "/rack/", `${TRACE}#step-8`, ANATOMY, ENV_HASH]) {
     test(`${path} has no horizontal page scroll`, async ({ page }) => {
       await page.goto(path);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -179,6 +228,8 @@ const TRACES = [
   { set: "react", chapter: "07-use-state", label: "The state we follow", steps: 12, package: "react", title: "useState is a forwarder" },
   { set: "react", chapter: "08-use-effect", label: "The effect we follow", steps: 10, package: "react", title: "useEffect forwards to the dispatcher" },
   { set: "react", chapter: "10-scheduler", label: "The task we follow", steps: 10, package: "react-reconciler", title: "React translates lanes into Scheduler priorities" },
+  { set: "rack", chapter: "04-builder", label: "The config.ru we follow", steps: 9, package: "rack", title: "The file name decides how the app is found" },
+  { set: "rack", chapter: "07-query-params", label: "The query we follow", steps: 9, package: "rack", title: "params is computed once per request object" },
   { set: "react", chapter: "11-commit", label: "The commit we follow", steps: 10, package: "react-reconciler", title: "The commit runs its phases back to back" },
 ];
 

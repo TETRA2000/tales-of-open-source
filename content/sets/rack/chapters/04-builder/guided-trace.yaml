@@ -1,0 +1,224 @@
+# Every `code` excerpt is the file's `lines` range at `pin`, dedented; "# ..." marks trimmed lines.
+# The loader checks this on every build (pnpm verify runs the same check on its own).
+format: GT
+title: "From config.ru to a callable stack"
+level: practitioner
+minutes: 12
+pin: "52941a02842fd956e3c5532147116354a0240149"
+example:
+  label: The config.ru we follow
+  request: "use Rack::ETag; use Rack::ContentLength; run App, then GET /"
+  target: "App, and back out through both middlewares"
+steps:
+  - id: step-1
+    title: "The file name decides how the app is found"
+    symbol: "Rack::Builder.parse_file"
+    package: rack
+    file: lib/rack/builder.rb
+    lines: 65-72
+    body: >-
+      A server hands Rack a path and expects something it can call back. A name ending in .ru is a
+      rackup file, so its contents get evaluated. Any other path is required like ordinary Ruby, and
+      Rack guesses the app's constant from the file name: my_app.rb should define MyApp.
+    code: |
+      def self.parse_file(path, **options)
+        if path.end_with?('.ru')
+          return self.load_file(path, **options)
+        else
+          require path
+          return Object.const_get(::File.basename(path, '.rb').split('_').map(&:capitalize).join(''))
+        end
+      end
+    next: "load_file(\"config.ru\")"
+  - id: step-2
+    title: "The file is read as text"
+    symbol: "Rack::Builder.load_file"
+    package: rack
+    file: lib/rack/builder.rb
+    lines: 87-98
+    body: >-
+      config.ru is not required or loaded. It is read into a string, cleaned up a little, and passed
+      on. Everything after __END__ is dropped, and a line starting with #\, which once held server
+      options, now raises an error.
+    code: |
+      def self.load_file(path, **options)
+        config = ::File.read(path)
+        config.slice!(/\A#{UTF_8_BOM}/) if config.encoding == Encoding::UTF_8
+
+        if config[/^#\\(.*)/]
+          fail "Parsing options from the first comment line is no longer supported: #{path}"
+        end
+
+        config.sub!(/^__END__\n.*\Z/m, '')
+
+        return new_from_string(config, path, **options)
+      end
+    next: "new_from_string(config, path)"
+  - id: step-3
+    title: "The script runs with the builder as self"
+    symbol: "Rack::Builder.new_from_string"
+    package: rack
+    file: lib/rack/builder.rb
+    lines: 102-111
+    body: >-
+      This is why a bare use or run works in config.ru: the script is evaluated with a new builder
+      as self, so both are method calls on it. The comment explains the special binding. With
+      instance_eval and a string, constants would be looked up differently than in a normal
+      top-level file. Once the script has run, to_app builds the stack.
+    code: |
+      def self.new_from_string(builder_script, path = "(rackup)", **options)
+        builder = self.new(**options)
+
+        # We want to build a variant of TOPLEVEL_BINDING with self as a Rack::Builder instance.
+        # We cannot use instance_eval(String) as that would resolve constants differently.
+        binding = BUILDER_TOPLEVEL_BINDING.call(builder)
+        eval(builder_script, binding, path)
+
+        return builder.to_app
+      end
+    next: "use Rack::ETag, the first line of config.ru"
+  - id: step-4
+    title: "use only writes down a promise"
+    symbol: "Rack::Builder#use"
+    package: rack
+    file: lib/rack/builder.rb
+    lines: 159-167
+    body: >-
+      No middleware object is created here. use stores a proc that will wrap whatever app it is
+      given later, because the next app inward is not known yet. Our config.ru leaves two procs in
+      @use: ETag, then ContentLength. The @map branch matters only when a map block came before this
+      line.
+    code: |
+      def use(middleware, *args, &block)
+        if @map
+          mapping, @map = @map, nil
+          @use << proc { |app| generate_map(app, mapping) }
+        end
+        @use << proc { |app| middleware.new(app, *args, &block) }
+
+        nil
+      end
+    next: "run App, the last line of config.ru"
+  - id: step-5
+    title: "run names the innermost app"
+    symbol: "Rack::Builder#run"
+    package: rack
+    file: lib/rack/builder.rb
+    lines: 195-201
+    body: >-
+      run keeps one object or one block in @run, and a second call would replace it. Nothing checks
+      here that the object responds to call. The script is now finished, and control returns to
+      new_from_string.
+    code: |
+      def run(app = nil, &block)
+        raise ArgumentError, "Both app and block given!" if app && block_given?
+
+        @run = app || block
+
+        nil
+      end
+    next: "builder.to_app"
+  - id: step-6
+    title: "The procs are folded from the inside out"
+    symbol: "Rack::Builder#to_app"
+    package: rack
+    file: lib/rack/builder.rb
+    lines: 270-277
+    body: >-
+      The list is reversed, then folded around App: ContentLength wraps App, and ETag wraps the
+      result. The first use line ends up outermost, so config.ru reads in the order a request
+      travels. The caller gets the finished ETag object, not the builder. Builder has a call method
+      too, but it rebuilds the whole stack on every request.
+    code: |
+      def to_app
+        app = @map ? generate_map(@run, @map) : @run
+        fail "missing run or map statement" unless app
+        app.freeze if @freeze_app
+        app = @use.reverse.inject(app) { |a, e| e[a].tap { |x| x.freeze if @freeze_app } }
+        @warmup.call(app) if @warmup
+        app
+      end
+    next: "the server calls app.call(env), and app is the ETag"
+  - id: step-7
+    title: "The request goes straight down"
+    symbol: "Rack::ETag#call"
+    package: rack
+    file: lib/rack/etag.rb
+    lines: 28-29
+    body: >-
+      The server calls the outermost object with the env hash. ETag has nothing to do with a
+      request, so its first line calls the next app and waits. The rest of the method runs only
+      after everything inside it has answered. The triple is also kept whole, as response, so ETag
+      can change it and return the same array.
+    code: |
+      def call(env)
+        status, headers, body = response = @app.call(env)
+    next: "@app.call(env), where @app is the ContentLength"
+  - id: step-8
+    title: "App answers, and ContentLength measures the body"
+    symbol: "Rack::ContentLength#call"
+    package: rack
+    file: lib/rack/content_length.rb
+    lines: 19-32
+    body: >-
+      ContentLength also calls inward first, and this time @app is App itself. On the way back it
+      adds up the bytes of the body, but only if the status allows a body, no length or
+      transfer-encoding is set, and the body can become an array. A streaming body fails that last
+      test and passes through untouched.
+    code: |
+      def call(env)
+        status, headers, body = response = @app.call(env)
+
+        if !STATUS_WITH_NO_ENTITY_BODY.key?(status.to_i) &&
+           !headers[CONTENT_LENGTH] &&
+           !headers[TRANSFER_ENCODING] &&
+           body.respond_to?(:to_ary)
+
+          response[2] = body = body.to_ary
+          headers[CONTENT_LENGTH] = body.sum(&:bytesize).to_s
+        end
+
+        response
+      end
+    next: "back in ETag#call, with the response"
+  - id: step-9
+    title: "ETag hashes the body and returns the triple"
+    symbol: "Rack::ETag#call"
+    package: rack
+    file: lib/rack/etag.rb
+    lines: 31-48
+    body: >-
+      Now the rest of ETag's method runs. For a 200 or 201 whose body can become an array, it
+      digests the body into a weak etag, unless an etag or last-modified header is already there. If
+      it made one and the response has no cache-control, it adds that too. Then the finished triple
+      goes back to the server. Rails builds its own middleware list with the same reversed fold, in
+      ActionDispatch::MiddlewareStack#build.
+    code: |
+      if etag_status?(status) && body.respond_to?(:to_ary) && !skip_caching?(headers)
+        body = body.to_ary
+        digest = digest_body(body)
+        headers[ETAG_STRING] = %(W/"#{digest}") if digest
+
+        # Body was modified, so we need to re-assign it:
+        response[2] = body
+      end
+
+      unless headers[CACHE_CONTROL]
+        if digest
+          headers[CACHE_CONTROL] = @cache_control if @cache_control
+        else
+          headers[CACHE_CONTROL] = @no_cache_control if @no_cache_control
+        end
+      end
+
+      response
+    next: "[status, headers, body] → the server"
+tracked_symbols:
+  - { symbol: "Rack::Builder.parse_file", file: lib/rack/builder.rb, used_in: step-1 }
+  - { symbol: "Rack::Builder.load_file", file: lib/rack/builder.rb, used_in: step-2 }
+  - { symbol: "Rack::Builder.new_from_string", file: lib/rack/builder.rb, used_in: step-3 }
+  - { symbol: "Rack::Builder#use", file: lib/rack/builder.rb, used_in: step-4 }
+  - { symbol: "Rack::Builder#run", file: lib/rack/builder.rb, used_in: step-5 }
+  - { symbol: "Rack::Builder#to_app", file: lib/rack/builder.rb, used_in: step-6 }
+  - { symbol: "Rack::ETag#call", file: lib/rack/etag.rb, used_in: step-7 }
+  - { symbol: "Rack::ContentLength#call", file: lib/rack/content_length.rb, used_in: step-8 }

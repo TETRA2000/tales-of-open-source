@@ -113,30 +113,51 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-// Unique `this.X =` names, in order. Skips whole-line elisions and lines that
-// are `//` comments, so a removed or commented-out assignment isn't counted.
-export function assignedFields(code: string): string[] {
-  const seen = new Set<string>();
-  const fields: string[] = [];
-  for (const line of code.split("\n")) {
-    if (isElision(line) || line.trim().startsWith("//")) continue;
-    for (const match of line.matchAll(/\bthis\.(\w+)\s*=(?!=)/g)) {
-      const name = match[1];
-      if (!seen.has(name)) {
-        seen.add(name);
-        fields.push(name);
-      }
-    }
-  }
-  return fields;
+export type FieldLanguage = "js" | "rb";
+
+// How each language writes a field in a struct excerpt. `field` captures the
+// name in one of its groups; `written` shows a name the way the source does.
+const FIELD_RULES: Record<FieldLanguage, { field: RegExp; written: (name: string) => string }> = {
+  js: { field: /\bthis\.(\w+)\s*=(?!=)/g, written: (name) => `this.${name}` },
+  // `env[KEY] =`, `env["KEY"] =` and `@ivar =`, each also with `||=`. A key held
+  // in a variable (`env[field] =`) starts lowercase, so it isn't a field.
+  rb: {
+    field: /(?:\benv\[(?:"([A-Z]\w*)"|'([A-Z]\w*)'|([A-Z]\w*))\]|(@[a-z_]\w*))\s*(?:\|\|)?=(?![=~>])/g,
+    written: (name) => (name.startsWith("@") ? name : `env[${name}]`),
+  },
+};
+
+export function fieldLanguage(file: string): FieldLanguage | null {
+  if (file.endsWith(".js")) return "js";
+  if (file.endsWith(".rb")) return "rb";
+  return null;
 }
 
-function rowIsInExcerpt(code: string, name: string, value: string): boolean {
-  const pattern = new RegExp(`\\b${escapeRegExp(name)}\\s*=\\s*${escapeRegExp(value)}\\b`);
-  return code.split("\n").some((line) => {
-    if (isElision(line) || line.trim().startsWith("//")) return false;
-    return pattern.test(line);
-  });
+// Whole-line elisions and comments, which never count as code. `#` starts a
+// comment in Ruby only: in JavaScript it starts a private field.
+function isSkipped(line: string, language: FieldLanguage | null): boolean {
+  return isElision(line) || line.trim().startsWith(language === "rb" ? "#" : "//");
+}
+
+// Unique field names assigned in the excerpt, in order.
+export function assignedFields(code: string, language: FieldLanguage = "js"): string[] {
+  const fields = new Set<string>();
+  for (const line of code.split("\n")) {
+    if (isSkipped(line, language)) continue;
+    for (const match of line.matchAll(FIELD_RULES[language].field)) {
+      const name = match.slice(1).find((group) => group !== undefined);
+      if (name) fields.add(name);
+    }
+  }
+  return [...fields];
+}
+
+// The boundary after the value stops `1` matching `10`; a value that ends in a
+// quote or bracket has no word boundary there and needs none.
+function rowIsInExcerpt(code: string, name: string, value: string, language: FieldLanguage | null): boolean {
+  const end = /\w$/.test(value) ? "\\b" : "";
+  const pattern = new RegExp(`\\b${escapeRegExp(name)}\\s*=\\s*${escapeRegExp(value)}${end}`);
+  return code.split("\n").some((line) => !isSkipped(line, language) && pattern.test(line));
 }
 
 export function parseAnatomy(raw: unknown, { repo, pin, reader }: ArticleContext): AnatomyBody {
@@ -164,7 +185,7 @@ export function parseAnatomy(raw: unknown, { repo, pin, reader }: ArticleContext
   if (new Set(groupKeys).size !== groupKeys.length) problems.push("group keys must be unique");
 
   const structSource = verifySource("struct", data.struct.source);
-  const assigned = assignedFields(data.struct.source.code);
+  const language = fieldLanguage(data.struct.source.file);
 
   const fieldGroupCount = new Map<string, number>();
   for (const group of data.struct.groups) {
@@ -175,11 +196,18 @@ export function parseAnatomy(raw: unknown, { repo, pin, reader }: ArticleContext
   for (const [field, count] of fieldGroupCount) {
     if (count > 1) problems.push(`struct: field "${field}" is in more than one group`);
   }
-  for (const field of fieldGroupCount.keys()) {
-    if (!assigned.includes(field)) problems.push(`struct: field "${field}" is not assigned in the excerpt`);
-  }
-  for (const field of assigned) {
-    if (!fieldGroupCount.has(field)) problems.push(`struct: "this.${field}" is assigned in the excerpt but is in no group`);
+  if (language === null) {
+    problems.push(`struct: no field rule for ${data.struct.source.file}`);
+  } else {
+    const assigned = assignedFields(data.struct.source.code, language);
+    for (const field of fieldGroupCount.keys()) {
+      if (!assigned.includes(field)) problems.push(`struct: field "${field}" is not assigned in the excerpt`);
+    }
+    for (const field of assigned) {
+      if (!fieldGroupCount.has(field)) {
+        problems.push(`struct: "${FIELD_RULES[language].written(field)}" is assigned in the excerpt but is in no group`);
+      }
+    }
   }
 
   const sectionIds = data.sections.map((s) => s.id);
@@ -193,7 +221,7 @@ export function parseAnatomy(raw: unknown, { repo, pin, reader }: ArticleContext
       case "reference-grid": {
         const source = verifySource(section.id, section.source);
         for (const row of section.rows) {
-          if (!rowIsInExcerpt(source.code, row.name, row.value)) {
+          if (!rowIsInExcerpt(source.code, row.name, row.value, fieldLanguage(source.file))) {
             problems.push(`${section.id}: row ${row.name} = ${row.value} is not in the excerpt`);
           }
         }
