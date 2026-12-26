@@ -68,11 +68,18 @@ export function openRepo(repo: string, dir = localCloneDir(repo)): RepoReader {
     throw new Error(`${dir} is a clone of ${origin.trim()}, expected github.com/${repo}`);
   }
 
+  // A file at a commit never changes, and articles quote the same file many times.
+  const read = new Map<string, string>();
   return {
     dir,
     readAtCommit(commit, file) {
+      const object = `${commit}:${file}`;
+      const known = read.get(object);
+      if (known !== undefined) return known;
       try {
-        return runGit(dir, ["show", `${commit}:${file}`]);
+        const text = runGit(dir, ["show", object]);
+        read.set(object, text);
+        return text;
       } catch (error) {
         throw new Error(
           hasCommit(dir, commit)
